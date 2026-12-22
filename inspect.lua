@@ -1,15 +1,51 @@
-print("=== NEXUS PERIPHERAL INSPECTOR ===")
 
-for _, name in ipairs(peripheral.getNames()) do
-    print("\n[" .. name .. "]")
+-- NEXUS PERIPHERAL DIAGNOSTIC V2
 
-    local types = {peripheral.getType(name)}
-    print("Types: " .. table.concat(types, ", "))
+local output = fs.open("inspect-results.txt", "w")
 
-    local methods = peripheral.getMethods(name) or {}
-    table.sort(methods)
+if not output then
+    error("Impossible de creer le fichier")
+end
 
-    for _, method in ipairs(methods) do
-        print("  " .. method)
+local function log(message)
+    message = tostring(message)
+    print(message)
+    output.writeLine(message)
+end
+
+log("=== NEXUS DIAGNOSTIC V2 ===")
+
+local names = peripheral.getNames()
+
+log("Devices found: " .. #names)
+
+for _, name in ipairs(names) do
+    log("")
+    log("============================")
+    log("DEVICE: " .. name)
+
+    local ok, err = pcall(function()
+        log("TYPE: " .. tostring(peripheral.getType(name)))
+
+        local methods = peripheral.getMethods(name) or {}
+
+        table.sort(methods)
+
+        log("METHODS: " .. #methods)
+
+        for _, method in ipairs(methods) do
+            log("  " .. method)
+        end
+    end)
+
+    if not ok then
+        log("ERROR: " .. tostring(err))
     end
 end
+
+log("")
+log("=== DIAGNOSTIC COMPLETE ===")
+
+output.close()
+
+print("Results saved successfully!")
