@@ -1,94 +1,257 @@
--- NEXUS PURGE CONTROLLER
+
+-- ==================================================
+-- NEXUS POWER MANAGEMENT SYSTEM
 -- Mekanism + CC:Tweaked
+-- Version 2.0
+-- ==================================================
 
-local START_AT = 0.95
-local STOP_AT = 0.75
-local HEATER_SIDE = "right"
+-- CONFIGURATION
+local CONFIG = {
+    TURBINE = "back",
+    HEATER = "bottom",
 
--- Laisser vide pour détecter automatiquement
--- l'unique périphérique compatible.
-local TURBINE_NAME = ""
+    START_THRESHOLD = 0.95,
+    STOP_THRESHOLD = 0.75,
 
-local function hasEnergyAPI(p)
-    return type(p.getEnergy) == "function"
-       and type(p.getEnergyCapacity) == "function"
+    MAX_HEATER_USAGE = 10000000, -- 10 MFE/t
+
+    UPDATE_INTERVAL = 1
+}
+
+-- ==================================================
+-- PERIPHERAL INITIALIZATION
+-- ==================================================
+
+print("================================")
+print("       NEXUS INITIALIZATION")
+print("================================")
+
+local turbine = peripheral.wrap(CONFIG.TURBINE)
+local heater = peripheral.wrap(CONFIG.HEATER)
+
+if not turbine then
+    error("NEXUS ERROR: Turbine 'back' not found")
 end
 
-local turbine
-local turbineName
-
-if TURBINE_NAME ~= "" then
-    turbine = peripheral.wrap(TURBINE_NAME)
-    if not turbine or not hasEnergyAPI(turbine) then
-        error("Turbine incompatible : " .. TURBINE_NAME)
-    end
-    turbineName = TURBINE_NAME
-else
-    local candidates = {}
-
-    for _, name in ipairs(peripheral.getNames()) do
-        local p = peripheral.wrap(name)
-        if p and hasEnergyAPI(p) then
-            table.insert(candidates, {name=name, device=p})
-        end
-    end
-
-    if #candidates ~= 1 then
-        print("Nombre de périphériques énergétiques : " ..
-            #candidates)
-        for _, item in ipairs(candidates) do
-            print(item.name)
-        end
-        error("Configure TURBINE_NAME manuellement.")
-    end
-
-    turbineName = candidates[1].name
-    turbine = candidates[1].device
+if not heater then
+    error("NEXUS ERROR: Heater 'bottom' not found")
 end
 
-local heater = false
+-- Verify turbine API
+if type(turbine.getEnergyFilledPercentage) ~= "function" then
+    error("NEXUS ERROR: Turbine energy API missing")
+end
 
-redstone.setOutput(HEATER_SIDE, false)
+if type(turbine.getProductionRate) ~= "function" then
+    error("NEXUS ERROR: Turbine production API missing")
+end
 
-print("NEXUS PURGE ACTIVE")
-print("Turbine : " .. turbineName)
+-- Verify heater API
+if type(heater.setEnergyUsage) ~= "function" then
+    error("NEXUS ERROR: Heater control API missing")
+end
 
-while true do
-    local ok, energy = pcall(function()
-        local stored = turbine.getEnergy()
-        local capacity = turbine.getEnergyCapacity()
+if type(heater.getEnergyUsage) ~= "function" then
+    error("NEXUS ERROR: Heater energy API missing")
+end
 
-        if capacity <= 0 then
-            error("Capacite energetique invalide")
-        end
+print("Turbine detected: " .. CONFIG.TURBINE)
+print("Heater detected: " .. CONFIG.HEATER)
 
-        return stored / capacity
-    end)
+-- ==================================================
+-- INITIALIZATION
+-- ==================================================
 
-    if not ok then
-        heater = false
-        redstone.setOutput(HEATER_SIDE, false)
-        print("ERREUR : " .. tostring(energy))
+local heaterActive = false
+
+-- Disable heater at startup
+heater.setEnergyUsage(0)
+
+print("Heater initialized")
+sleep(1)
+
+-- ==================================================
+-- HEATER CONTROL
+-- ==================================================
+
+local function setHeater(active)
+
+    if active == heaterActive then
+        return
+    end
+
+    if active then
+
+        heater.setEnergyUsage(
+            CONFIG.MAX_HEATER_USAGE
+        )
+
+        heaterActive = true
+
     else
-        if energy >= START_AT then
-            heater = true
-        elseif energy <= STOP_AT then
-            heater = false
-        end
 
-        redstone.setOutput(HEATER_SIDE, heater)
+        heater.setEnergyUsage(0)
 
-        term.clear()
-        term.setCursorPos(1, 1)
-        print("NEXUS PURGE")
-        print("----------------")
-        print("Turbine : " ..
-            math.floor(energy * 100) .. "%")
-        print("Heater : " ..
-            (heater and "ON" or "OFF"))
-        print("Activation : 95%")
-        print("Arret : 75%")
+        heaterActive = false
+    end
+end
+
+-- ==================================================
+-- MONITORING
+-- ==================================================
+
+local function getTurbineEnergy()
+
+    local percentage =
+        turbine.getEnergyFilledPercentage()
+
+    if type(percentage) ~= "number" then
+        error("Invalid turbine energy value")
     end
 
-    sleep(1)
+    -- Normalize percentage if necessary
+    if percentage > 1 then
+        percentage = percentage / 100
+    end
+
+    if percentage < 0 or percentage > 1 then
+        error("Invalid turbine energy percentage")
+    end
+
+    return percentage
+end
+
+-- ==================================================
+-- DASHBOARD
+-- ==================================================
+
+local function displayDashboard(
+    energy,
+    production,
+    usage,
+    steam
+)
+
+    term.clear()
+    term.setCursorPos(1, 1)
+
+    print("================================")
+    print("       NEXUS POWER SYSTEM")
+    print("================================")
+
+    print("")
+
+    print("TURBINE")
+    print("-------------------------------")
+
+    print("Energy: " ..
+        math.floor(energy * 100) .. "%")
+
+    print("Production: " ..
+        tostring(production) .. " FE/t")
+
+    if steam ~= nil then
+        print("Steam: " ..
+            math.floor(steam * 100) .. "%")
+    end
+
+    print("")
+    print("RESISTIVE HEATER")
+    print("-------------------------------")
+
+    print("Status: " ..
+        (heaterActive and "ACTIVE" or "INACTIVE"))
+
+    print("Configured usage: " ..
+        (heaterActive and
+        CONFIG.MAX_HEATER_USAGE or 0) ..
+        " FE/t")
+
+    print("Actual usage: " ..
+        tostring(usage) .. " FE/t")
+
+    print("")
+    print("REGULATION")
+    print("-------------------------------")
+
+    print("Start: 95%")
+    print("Stop: 75%")
+
+    print("")
+    print("NEXUS SYSTEM ONLINE")
+end
+
+-- ==================================================
+-- MAIN CONTROLLER
+-- ==================================================
+
+local function main()
+
+    while true do
+
+        -- Read turbine energy
+        local energy = getTurbineEnergy()
+
+        -- Read production
+        local production =
+            turbine.getProductionRate()
+
+        -- Read heater consumption
+        local usage = heater.getEnergyUsage()
+
+        -- Read steam level
+        local steam = nil
+
+        if type(turbine.getSteamFilledPercentage)
+            == "function" then
+
+            steam = turbine.getSteamFilledPercentage()
+        end
+
+        -- HYSTERESIS REGULATION
+        if energy >= CONFIG.START_THRESHOLD then
+
+            setHeater(true)
+
+        elseif energy <= CONFIG.STOP_THRESHOLD then
+
+            setHeater(false)
+        end
+
+        -- Display
+        displayDashboard(
+            energy,
+            production,
+            usage,
+            steam
+        )
+
+        sleep(CONFIG.UPDATE_INTERVAL)
+    end
+end
+
+-- ==================================================
+-- ERROR HANDLING AND SHUTDOWN
+-- ==================================================
+
+local success, errorMessage = pcall(main)
+
+-- Always disable heater when controller exits
+pcall(function()
+    heater.setEnergyUsage(0)
+end)
+
+if not success then
+
+    term.clear()
+    term.setCursorPos(1, 1)
+
+    print("================================")
+    print("       NEXUS SYSTEM ERROR")
+    print("================================")
+
+    print(tostring(errorMessage))
+
+    print("")
+    print("Heater disabled for safety.")
 end
